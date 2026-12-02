@@ -23,6 +23,10 @@
 }
 
 @media (max-width: 680px) {
+  .app-shell.with-fab-nav .content-panel {
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
+
   .workspace-nav {
     display: flex;
     gap: 6px;

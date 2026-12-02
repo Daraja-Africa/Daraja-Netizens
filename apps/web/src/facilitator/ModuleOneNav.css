@@ -48,7 +48,7 @@
 
 /* The floating bar carries Module 1 navigation, so the rail list is not repeated. */
 .app-shell.with-fab-nav .side-nav { display: none; }
-.app-shell.with-fab-nav .content-panel { padding-bottom: 116px; }
+.app-shell.with-fab-nav .content-panel { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
 
 @media (max-width: 680px) {
   .module-one-nav {
@@ -69,5 +69,5 @@
   }
   .module-one-nav-item > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .module-one-nav-glyph { display: none; }
-  .app-shell.with-fab-nav .content-panel { padding-bottom: 104px; }
+  .app-shell.with-fab-nav .content-panel { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
 }
