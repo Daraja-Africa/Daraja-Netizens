@@ -55,14 +55,34 @@ function eventDetails(data?: JitsiEventPayload) {
   };
 }
 
-function isNonFatalLobbyEvent(data?: JitsiEventPayload) {
-  const detail = Object.values(data ?? {})
-    .filter((value): value is string => typeof value === 'string')
-    .join(' ')
-    .toLowerCase();
-  const lobbyCodes = ['conference.authenticationrequired', 'conference.membersonly', 'conference.passwordrequired'];
-  return lobbyCodes.some((code) => detail.includes(code))
-    || (detail.includes('moderator') && /log[ -]?in|sign[ -]?in|authenticat/.test(detail));
+type JitsiErrorDetails = {
+  name?: string;
+  message?: string;
+  isFatal?: boolean;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function jitsiErrorDetails(data?: JitsiEventPayload): JitsiErrorDetails {
+  const details: JitsiErrorDetails = {};
+  let current: Record<string, unknown> | undefined = data;
+
+  while (current) {
+    if (details.name === undefined && typeof current.name === 'string') details.name = current.name;
+    if (details.message === undefined && typeof current.message === 'string') details.message = current.message;
+    if (details.isFatal === undefined && typeof current.isFatal === 'boolean') details.isFatal = current.isFatal;
+    current = isRecord(current.error) ? current.error : undefined;
+  }
+
+  return details;
+}
+
+function isLobbyError({ name, message }: JitsiErrorDetails) {
+  const detail = `${name ?? ''} ${message ?? ''}`.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return ['authenticationrequired', 'membersonly', 'passwordrequired', 'waitingformoderator']
+    .some((code) => detail.includes(code));
 }
 
 function loadJitsiScript(domain: string) {
@@ -97,6 +117,7 @@ export default function JitsiConference({
   onClosed,
   onTelemetrySent,
 }: JitsiConferenceProps) {
+  const jitsiRoomUrl = `https://${jitsiDomain}/${encodeURIComponent(roomName)}`;
   const frameRef = useRef<HTMLDivElement | null>(null);
   const apiRef = useRef<JitsiApi | null>(null);
   const heartbeatRef = useRef<number | null>(null);
@@ -261,8 +282,10 @@ export default function JitsiConference({
         if (role === 'moderator') setIsModeratorHere(true);
         void sendJitsiTelemetry(accessToken, { eventType: 'ROLE_CHANGED', meetingId, userId: user.id, timestamp: Date.now(), payload: { ...eventDetails(data), role } }).catch(() => undefined);
       });
-      const handleConferenceError = (data?: JitsiEventPayload) => {
-        if (isEndingRef.current || isNonFatalLobbyEvent(data)) return;
+      const handleConferenceError = (data?: JitsiEventPayload, isConferenceFailure = false) => {
+        const error = jitsiErrorDetails(data);
+        if (isEndingRef.current || error.isFatal === false || isLobbyError(error)) return;
+        if (!isConferenceFailure && error.isFatal !== true) return;
         if (conferenceErrorRef.current) return;
         conferenceErrorRef.current = true;
         flushHeartbeat();
@@ -272,14 +295,14 @@ export default function JitsiConference({
         setErrorMessage('Jitsi could not connect to this room. Check your connection and try again.');
         void sendJitsiTelemetry(accessToken, { eventType: 'CONFERENCE_FAILED', meetingId, userId: user.id, timestamp: Date.now(), payload: data ?? {} }).catch(() => undefined);
       };
-      api.addListener('videoConferenceFailed', handleConferenceError);
+      api.addListener('videoConferenceFailed', (data) => handleConferenceError(data, true));
       api.addListener('errorOccurred', (data) => {
-        if (isEndingRef.current || isNonFatalLobbyEvent(data)) return;
         handleConferenceError(data);
       });
       api.addListener('videoConferenceLeft', () => finalizeSession('left'));
       api.addListener('readyToClose', () => finalizeSession('closed'));
     } catch (error) {
+      if (isEndingRef.current) return;
       stopTimers();
       liveRef.current = false;
       setStatus('error');
@@ -314,6 +337,7 @@ export default function JitsiConference({
         <span>{participants} {participants === 1 ? 'participant' : 'participants'}</span>
         <span className="jitsi-presence">{formatDuration(presenceSeconds)}</span>
         <button type="button" className="jitsi-expand" onClick={() => setIsFullWindow((expanded) => !expanded)}>{isFullWindow ? 'Exit Full Window' : 'Expand Window'}</button>
+        <a className="jitsi-open-tab" href={jitsiRoomUrl} target="_blank" rel="noopener noreferrer">Open in Jitsi tab</a>
         <button type="button" className="jitsi-leave" onClick={() => { apiRef.current?.executeCommand('hangup'); finalizeSession('hangup'); }} disabled={status !== 'connected'}>Leave room</button>
       </div>
 
@@ -329,6 +353,7 @@ export default function JitsiConference({
             <label><input type="checkbox" checked={preJoinMutedVideo} onChange={(event) => setPreJoinMutedVideo(event.target.checked)} /> Join with camera off</label>
           </div>
           {permissionWarning && <p className="jitsi-warning" role="status">{permissionWarning}</p>}
+          {jitsiDomain === 'meet.jit.si' && <p className="jitsi-note">meet.jit.si limits embedded calls to 5 minutes. Use <strong>Open in Jitsi tab</strong> for longer sessions while keeping this page open for attendance tracking.</p>}
           {jitsiDomain === 'meet.jit.si' && isModeratorHere && <p className="jitsi-note">If students see “Waiting for moderator”, use <strong>Log-in</strong> inside the Jitsi frame to unlock the room.</p>}
           <button type="button" onClick={() => void startConference()}>Join live room</button>
         </div>
